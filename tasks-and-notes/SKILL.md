@@ -1,6 +1,6 @@
 ---
 name: tasks-and-notes
-description: "Tasks, todos, notes, reminders, today, capture. Manages this project's task and note store: a tree of Projects holding Tasks (with due dates and repeating routines), Notes and Sections. Use for any request to add, find, change, complete, skip or schedule tasks and notes, such as 'remind me to buy milk tomorrow', 'what's on today?', 'add to my boiler note', 'did I finish the insurance renewal?', or 'water the plants every 3 days'. Also use at the start of a session when the project's instructions ask for today's agenda."
+description: "Tasks, todos, notes, reminders, today, capture. Manages this project's task and note store: a tree of Areas (Home, Work) holding Tasks (with due dates and repeating routines), Notes and Sections. Use for any request to add, find, change, complete, skip or schedule tasks and notes, such as 'remind me to buy milk tomorrow', 'what's on today?', 'add to my boiler note', 'did I finish the insurance renewal?', or 'water the plants every 3 days'. Also use at the start of a session when the project's instructions ask for today's agenda."
 compatibility: Requires Python 3 (python3).
 ---
 
@@ -66,7 +66,20 @@ Run `tool status --all` only when the user asks for everything.
   - **Ambiguous**, meaning two or more results with the same title, or two or more results and none with an exact title: ask which one they mean, by title and path ("Pay rent under Home › Bills, or Pay rent under Work › Office?"). Change nothing until they answer. Never guess.
   - **No match:** say so, and offer to create it or to search more widely (other words, or `--archived`).
 - **Confirming.** Every change prints the changed Item's line. Confirm in one short sentence based on that line ("Added Buy milk to the Inbox, due tomorrow."). When the changes touch 2 or more Items, follow the sentence with them as Item lines. Make no extra call to check.
+- **Store upgrades.** If a change also prints `note: store upgraded from version 1 to 2` (on stderr with `--json`), tell the user once, in a short sentence after your confirmation, that their task store was updated to the new format. Reads never upgrade, so never mention it at session start.
 - **Errors** are one line, `error: … (hint: …)`. Read the hint and act on it, for example by running `view` again after a stale fingerprint, or adding context when `str-replace` matched more than once. If the fix needs a decision, ask the user in plain words. Exit code 2 means the command line was malformed; fix the call.
+
+## Placing Items
+
+- **Where:** the Area or parent the user names, or the Inbox when they name none.
+- **A new Area:** when the user names a lasting area of life or work that doesn't exist yet ("put it under Garden"), offer to make it with `area add`, with a short slug from the name (`garden`), then place the Item once they agree.
+- **A goal that finishes** ("move house by March") is a parent Task due on the deadline, with child Tasks under it, in an Area they name or the Inbox. It never becomes a new Area. When it's done, complete it and archive it like any Task.
+
+## Tags
+
+- No tag has a special meaning. Use the tags the user says.
+- When the user speaks of a state such as waiting-for or someday ("what am I waiting on?"), look for a `Ritual tags:` line in the project's `AGENTS.md` (`Ritual tags: waiting-for = @waiting, someday = later`) and use the tag it names. Otherwise ask which tag they mean, then offer to save the answer as that line; if they decline, ask again next time.
+- Every Item with a tag: `tool find "" --tag <t>`, with a higher `--limit` when it ends in `+N more`.
 
 ## Showing Items
 
@@ -83,7 +96,7 @@ Home
 ```
 
 - **Task:** `[ ]` open or `[x]` done, then the title, the date, the status, and `↻` last if it repeats.
-- **Note:** `📄`, two spaces, the title. **Section:** `▸ ` and the title. **Project:** its name alone, at the top of a tree.
+- **Note:** `📄`, two spaces, the title. **Section:** `▸ ` and the title. **Area:** its name alone, at the top of a tree.
 - **Date:** "today", "tomorrow" or "yesterday", otherwise like "Tue 1 Dec", adding the year only when it isn't this year. Write dates in sentences the same way. No date, no text. A Task done today shows "today"; a finished recurring Task shows `[x]` and no date.
 - **Status:** only `overdue`, `due today` and `missed N`, joined by ` · `. Never write open, upcoming, done or finished: the box and the date say that.
 - **Columns:** pad indentation plus title to the longest in the block, so dates line up across a tree's levels, and dates to the longest date, with at least two spaces between columns. Cut a title over 40 characters to 39 and `…`. `📄` is two columns wide, so it takes one space less than `[ ]`.
@@ -94,13 +107,13 @@ Home
 
 ## Output
 
-The Tool's own output, for you to read, never to show as it is. One Item per line: `<id>  <marker> <title>  <path>  <date>  <status>`, with empty fields left out. Markers: ○ open Task, ✓ done Task, ¶ Note, § Section. Status is one of `open`, `upcoming`, `due today`, `overdue`, `done today`, `done` or `finished`, with ` (missed N)` for missed Occurrences and ` ↻` for a recurring Task. Paths join the Project and parents with ` › `. Add `--json` to any command for raw data.
+The Tool's own output, for you to read, never to show as it is. One Item per line: `<id>  <marker> <title>  <path>  <date>  <status>`, with empty fields left out. Markers: ○ open Task, ✓ done Task, ¶ Note, § Section. Status is one of `open`, `upcoming`, `due today`, `overdue`, `done today`, `done` or `finished`, with ` (missed N)` for missed Occurrences and ` ↻` for a recurring Task. Paths join the Area and parents with ` › `. Add `--json` to any command for raw data.
 
 Dates are `yyyy-MM-dd`. Work out "tomorrow" or "next Friday" from today's date (run `date +%F` if you don't know it).
 
 ## Commands
 
-Every command takes `--store`, `--notes` and `--json`, written after the command (after the subcommand for `recurrence` and `project`): `tool status --store planning/tasks.json`. `<id>` is always an Item id from `find`; a `<slug>` names a Project (`inbox`, `home`).
+Every command takes `--store`, `--notes` and `--json`, written after the command (after the subcommand for `recurrence` and `area`): `tool status --store planning/tasks.json`. `<id>` is always an Item id from `find`; a `<slug>` names an Area (`inbox`, `home`).
 
 **Store**
 - `init` — create `tasks.json` (with the Inbox) and `notes/` here, or at `--store`
@@ -108,19 +121,19 @@ Every command takes `--store`, `--notes` and `--json`, written after the command
 **Reading**
 - `status [--all]` — today's agenda: overdue, due today, done today, the next 3 days (5 lines at most), Inbox count; 20 lines at most
 - `agenda --days N` — overdue Tasks, then each day's Tasks from today for N days
-- `tree [<id>] [--depth N] [--archived]` — the outline of every Project, or one subtree
+- `tree [<id>] [--depth N] [--archived]` — the outline of every Area, or one subtree
 - `show <id> [--children]` — one Item in full: tags, priority, repeats, next dates, completions, exceptions, content or Note body
 - `find <text> [--tag t] [--kind task|note|section] [--archived] [--limit N] [--brief]` — search titles, Task content and Note bodies (default limit 10)
 
 **Changing Items**
-- `add task <title> [--under <id> | --project <slug>] [--due d] [--content md] [--tag t]… [--priority p]` — Inbox by default
-- `add note <title> [--under <id> | --project <slug>] [--content md] [--tag t]…` — creates the Note's file
-- `add section <title> [--under <id> | --project <slug>]`
+- `add task <title> [--under <id> | --area <slug>] [--due d] [--content md] [--tag t]… [--priority p]` — Inbox by default
+- `add note <title> [--under <id> | --area <slug>] [--content md] [--tag t]…` — creates the Note's file
+- `add section <title> [--under <id> | --area <slug>]`
 - `edit <id> [--title t] [--due d | --due none] [--tag t]… | [--no-tags] [--priority p]` — repeated `--tag` sets the full list
-- `move <id> (--under <id> | --project <slug>) [--position n]`
+- `move <id> (--under <id> | --area <slug>) [--position n]`
 - `archive <id>` / `unarchive <id>`
 - `delete <id> [--recursive]` — for good; refuses an Item with children unless `--recursive`
-- `project add <slug> <name>` / `project rename <slug> <name>`
+- `area add <slug> <name>` / `area rename <slug> <name>` — an Area is a lasting area of life or work; a slug never changes
 
 Priority is `priority1` (highest), `priority2`, `priority3` or `standard`, for Tasks only.
 

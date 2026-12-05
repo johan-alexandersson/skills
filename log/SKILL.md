@@ -17,7 +17,7 @@ Work out which change the words describe, and make it. One `/log` can hold sever
 ## Capture
 
 1. **Split the words into Items.** Each separate thing to do becomes a Task, and a piece of information to keep becomes a Note. "buy milk and call the plumber about the boiler" is two Tasks.
-2. **Placement:** the Inbox, unless the words name a Project or an existing parent ("for the house move…"). Then resolve it with `find --brief` and place the Item there with `--under` or `--project`.
+2. **Placement:** the Inbox, unless the words name an Area or an existing parent ("for the house move…"). Then resolve it with `find --brief` and place the Item there with `--under` or `--area`.
 3. **A plain date** ("tomorrow", "by Friday"): pass it as `--due` to `add task`.
 4. **A repeating phrase** ("every 3 days", "on the 1st of each month"): add the Task, then give it a Recurrence with `recurrence <id> set '<rule-json>'`, within the supported patterns. Report the first Occurrence the Tool prints (`first: …`), and say so if `due` moved to match the rule.
 5. **A Note:** when `/log note` names an existing Note ("boiler: serviced today" names "Boiler"), find it with `find --brief --kind note` and `append` the rest ("serviced today") to it. When no Note matches, create one with `add note`, using the name as its title and the rest as `--content`.
@@ -35,7 +35,7 @@ Work out which change the words describe, and make it. One `/log` can hold sever
 Find the Task with `find --brief`.
 - **A one-off Task to a new date:** `edit <id> --due <new date>`.
 - **One Occurrence of a recurring Task (↻):** `reschedule <id> --date <its original date> --to <new date>`. The rest of the Series stays put. Use `edit <id> --due` on a recurring Task only when the user says to move the whole Series ("move the gym to Tuesdays from now on").
-- **To another place:** `move <id> --under <parent id>` or `move <id> --project <slug>`.
+- **To another place:** `move <id> --under <parent id>` or `move <id> --area <slug>`.
 
 ## Edit
 

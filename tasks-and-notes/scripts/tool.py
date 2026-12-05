@@ -18,7 +18,7 @@ import sys
 
 STORE_FILE = "tasks.json"
 NOTES_DIR = "notes"
-VERSION = 1
+VERSION = 2
 ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"  # Crockford base32, lowercase (SPEC §1.4)
 ID_LENGTH = 6
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")  # SPEC §1.2
@@ -96,6 +96,18 @@ def find_store(args):
         folder = parent
 
 
+def _migrate_1_to_2(data):
+    """[0017]: `projects` became `areas`; nothing else changes."""
+    data["areas"] = data.pop("projects")
+
+
+# SPEC §1.5: one migration per version step, applied in order on load.
+MIGRATIONS = {1: _migrate_1_to_2}
+
+# Lines printed after a command's own output (SPEC §1.5); on stderr with --json.
+NOTICES = []
+
+
 class Store:
     """A loaded tasks.json plus where its notes live."""
 
@@ -108,38 +120,63 @@ class Store:
         except (OSError, ValueError) as e:
             raise ToolError("could not read %s: %s" % (self.path, e))
         version = self.data.get("version") if isinstance(self.data, dict) else None
-        if version != VERSION:
-            raise ToolError("unsupported store version %s in %s" % (version, self.path),
-                            "this Tool reads version %d" % VERSION)
+        if type(version) is int and version > VERSION:
+            raise ToolError("store version %d in %s is newer than this Tool" % (version, self.path),
+                            "update the tasks-and-notes package")
+        if type(version) is not int or version < 1:
+            raise ToolError("unsupported store version %s in %s" % (json.dumps(version), self.path),
+                            "this Tool reads versions 1 to %d" % VERSION)
+        self.upgraded_from = version if version < VERSION else None
+        self.repaired = False
+        for step in range(version, VERSION):
+            MIGRATIONS[step](self.data)
+            self.data["version"] = step + 1
+
+    def save(self):
+        """Writes the Store in the current version. Saving a Store loaded from an
+        older version queues the upgrade notice (SPEC §1.5)."""
+        save(self.path, self.data)
+        if self.upgraded_from is not None:
+            NOTICES.append("note: store upgraded from version %d to %d" % (self.upgraded_from, VERSION))
+            self.upgraded_from = None
+        self.repaired = False
+
+    def save_repair(self):
+        """A repaired `contentRef` (SPEC §3) is saved at once, except in a Store loaded
+        from an older version: reads never write it (§1.5), so it waits for the next change."""
+        if self.upgraded_from is None:
+            self.save()
+        else:
+            self.repaired = True
 
     @property
-    def projects(self):
-        return self.data["projects"]
+    def areas(self):
+        return self.data["areas"]
 
-    def project(self, slug):
-        for p in self.projects:
-            if p["id"] == slug:
-                return p
-        raise ToolError("unknown project '%s'" % slug, "see 'tree' for project slugs")
+    def area(self, slug):
+        for area in self.areas:
+            if area["id"] == slug:
+                return area
+        raise ToolError("no area '%s'" % slug, "'area add %s <name>'" % slug)
 
     def locate(self, item_id):
         """Returns a Location for the Item with this id, or fails naming 'find'."""
-        for project in self.projects:
-            found = _locate(item_id, project, project, [])
+        for area in self.areas:
+            found = _locate(item_id, area, area, [])
             if found:
                 return found
         raise ToolError("unknown id '%s'" % item_id, "use 'find' to look it up")
 
     def locations(self, archived):
         """A Location for every Item in tree order; archived subtrees only if asked."""
-        for project in self.projects:
-            yield from _locations(project, project, [], archived)
+        for area in self.areas:
+            yield from _locations(area, area, [], archived)
 
     def new_id(self):
         """SPEC §1.4: checked against every id in the Store, archived Items included."""
         taken = set()
-        for p in self.projects:
-            for item in walk(p["items"] + p["archived"]):
+        for area in self.areas:
+            for item in walk(area["items"] + area["archived"]):
                 taken.add(item["id"])
                 taken.update(r["id"] for r in item.get("completions", []) + item.get("exceptions", []))
         while True:
@@ -148,21 +185,21 @@ class Store:
                 return candidate
 
 
-def active_key(owner, project):
-    """The key of an owner's live child list: a Project's `items`, an Item's `children`."""
-    return "items" if owner is project else "children"
+def active_key(owner, area):
+    """The key of an owner's live child list: an Area's `items`, an Item's `children`."""
+    return "items" if owner is area else "children"
 
 
 class Location:
-    """Where an Item sits: its Project, its ancestors (outermost first), and its owner,
-    the Project or parent Item whose `items`/`children` or `archived` list holds it."""
+    """Where an Item sits: its Area, its ancestors (outermost first), and its owner,
+    the Area or parent Item whose `items`/`children` or `archived` list holds it."""
 
-    def __init__(self, item, project, ancestors, owner, archived):
-        self.item, self.project, self.ancestors = item, project, ancestors
+    def __init__(self, item, area, ancestors, owner, archived):
+        self.item, self.area, self.ancestors = item, area, ancestors
         self.owner, self.archived = owner, archived
 
     def owner_list(self, archived):
-        key = "archived" if archived else active_key(self.owner, self.project)
+        key = "archived" if archived else active_key(self.owner, self.area)
         return self.owner.setdefault(key, [])
 
     @property
@@ -171,43 +208,43 @@ class Location:
 
     @property
     def path(self):
-        return join_path(self.project, self.ancestors)
+        return join_path(self.area, self.ancestors)
 
     @property
     def parent_title(self):
-        """The parent Item's title, or the Project's name for a top-level Item."""
-        return self.ancestors[-1]["title"] if self.ancestors else self.project["name"]
+        """The parent Item's title, or the Area's name for a top-level Item."""
+        return self.ancestors[-1]["title"] if self.ancestors else self.area["name"]
 
     @property
     def child_path(self):
         """The path of this Item's children."""
-        return join_path(self.project, self.ancestors + [self.item])
+        return join_path(self.area, self.ancestors + [self.item])
 
 
-def join_path(project, ancestors):
-    return " › ".join([project["name"]] + [a["title"] for a in ancestors])
+def join_path(area, ancestors):
+    return " › ".join([area["name"]] + [a["title"] for a in ancestors])
 
 
-def child_items(owner, project, archived=True):
+def child_items(owner, area, archived=True):
     """(item, is_archived) for an owner's live children, then its archived ones."""
-    for item in owner.get(active_key(owner, project), []):
+    for item in owner.get(active_key(owner, area), []):
         yield item, False
     if archived:
         for item in owner.get("archived", []):
             yield item, True
 
 
-def _locations(owner, project, ancestors, archived):
-    for item, is_archived in child_items(owner, project, archived):
-        yield Location(item, project, ancestors, owner, is_archived)
-        yield from _locations(item, project, ancestors + [item], archived)
+def _locations(owner, area, ancestors, archived):
+    for item, is_archived in child_items(owner, area, archived):
+        yield Location(item, area, ancestors, owner, is_archived)
+        yield from _locations(item, area, ancestors + [item], archived)
 
 
-def _locate(item_id, owner, project, ancestors):
-    for item, archived in child_items(owner, project):
+def _locate(item_id, owner, area, ancestors):
+    for item, archived in child_items(owner, area):
         if item["id"] == item_id:
-            return Location(item, project, ancestors, owner, archived)
-        found = _locate(item_id, item, project, ancestors + [item])
+            return Location(item, area, ancestors, owner, archived)
+        found = _locate(item_id, item, area, ancestors + [item])
         if found:
             return found
     return None
@@ -426,7 +463,7 @@ class NoteFile:
                 raise ToolError("note file for %s not found" % item["id"],
                                 "restore the file or recreate the note")
             set_content_ref(store, item, self.path)
-            save(store.path, store.data)
+            store.save_repair()
         self.item_id = item["id"]
         try:
             self.frontmatter, self.body = split_frontmatter(read_text(self.path))
@@ -477,12 +514,14 @@ class Text:
         body the Tool writes, or into the Task's `content`, dropped when empty."""
         if self.note:
             self.note.write(note_body(value))
+            if self.store.repaired:
+                self.store.save()
         else:
             if value:
                 self.item["content"] = value
             else:
                 self.item.pop("content", None)
-            save(self.store.path, self.store.data)
+            self.store.save()
         self.value = value
 
 
@@ -538,12 +577,12 @@ def refuse_fields(kind, **given):
 
 
 def destination(store, args):
-    """The sibling list and path that --under or --project (default: the Inbox) names."""
+    """The sibling list and path that --under or --area (default: the Inbox) names."""
     if args.under:
         parent = store.locate(args.under)
         return parent, parent.item.setdefault("children", []), parent.child_path
-    project = store.project(args.project or "inbox")
-    return None, project["items"], project["name"]
+    area = store.area(args.area or "inbox")
+    return None, area["items"], area["name"]
 
 
 def cmd_add(args):
@@ -563,7 +602,7 @@ def cmd_add(args):
     if args.due:
         item["schedule"] = {"due": check_date(args.due)}
     siblings.append(item)
-    save(store.path, store.data)
+    store.save()
     print_item(args, item, path)
 
 
@@ -598,7 +637,7 @@ def cmd_edit(args):
         schedule["due"] = check_date(args.due)
         if "recurrence" in schedule:
             moved = snap(schedule)
-    save(store.path, store.data)
+    store.save()
     print_item(args, item, loc.path)
     print_snap_notice(args, moved, item)
 
@@ -615,7 +654,7 @@ def cmd_move(args):
     loc.siblings.remove(loc.item)
     position = len(siblings) if args.position is None else args.position
     siblings.insert(position, loc.item)
-    save(store.path, store.data)
+    store.save()
     print_item(args, loc.item, path)
 
 
@@ -628,7 +667,7 @@ def set_archived(args, archived):
         raise ToolError("not archived", "'archive' to archive it")
     loc.siblings.remove(loc.item)
     loc.owner_list(archived).append(loc.item)
-    save(store.path, store.data)
+    store.save()
     print_item(args, loc.item, loc.path)
 
 
@@ -649,7 +688,7 @@ def cmd_delete(args):
                         "pass --recursive to delete them too")
     files = [path for path in (own_note_file(store, item) for item in walk([loc.item])) if path]
     loc.siblings.remove(loc.item)
-    save(store.path, store.data)
+    store.save()
     for path in files:
         os.remove(path)
     if args.json:
@@ -743,7 +782,7 @@ def cmd_complete(args):
     if occurrence:
         completion["occurrenceDate"] = occurrence
     task.setdefault("completions", []).append(completion)
-    save(store.path, store.data)
+    store.save()
     print_item(args, task, loc.path)
 
 
@@ -768,7 +807,7 @@ def record_exception(store, args, loc, original, change):
     kept = [e for e in task.get("exceptions", []) if e["originalDate"] != original]
     kept.append({"id": store.new_id(), "originalDate": original, "type": change, "createdAt": today()})
     task["exceptions"] = kept
-    save(store.path, store.data)
+    store.save()
     print_item(args, task, loc.path)
 
 
@@ -809,7 +848,7 @@ def cmd_uncomplete(args):
         completions.pop()
     else:
         raise ToolError("no completion to remove", "the task isn't done")
-    save(store.path, store.data)
+    store.save()
     print_item(args, loc.item, loc.path)
 
 
@@ -882,7 +921,7 @@ def cmd_status(args):
         left["soon"] = len(groups["soon"]) - SOON_LINES
         groups["soon"] = groups["soon"][:SOON_LINES]
     rows = [(g, t) for g in GROUPS for t in groups[g]]
-    inbox = len(store.project("inbox")["items"])
+    inbox = len(store.area("inbox")["items"])
     if not args.all:
         budget = STATUS_CAP - (1 if inbox else 0)
         if any(left.values()) or len(rows) > budget:
@@ -1223,7 +1262,7 @@ def cmd_recurrence_set(args):
     else:
         schedule["endCondition"] = {"never": True}
     moved = snap(schedule)
-    save(store.path, store.data)
+    store.save()
     print_item(args, loc.item, loc.path, first=schedule["due"], dueMoved=bool(moved))
     if args.json:
         return
@@ -1329,7 +1368,7 @@ def cmd_recurrence_clear(args):
     for field in ("recurrence", "endCondition"):
         loc.item["schedule"].pop(field, None)
     loc.item.pop("exceptions", None)
-    save(store.path, store.data)
+    store.save()
     print_item(args, loc.item, loc.path)
 
 
@@ -1445,15 +1484,15 @@ def cmd_write(args):
     change_text(args, change)
 
 
-def outline(owner, project, indent, depth, archived, inside_archive=False):
+def outline(owner, area, indent, depth, archived, inside_archive=False):
     """Indented lines for an owner's children, two spaces per level; depth None is unlimited.
     Everything inside an archived subtree is marked (archived)."""
     if depth is not None and depth < 1:
         return
-    for item, is_archived in child_items(owner, project, archived):
+    for item, is_archived in child_items(owner, area, archived):
         marked = inside_archive or is_archived
         yield "  " * indent + item_line(item) + (" (archived)" if marked else "")
-        yield from outline(item, project, indent + 1, None if depth is None else depth - 1,
+        yield from outline(item, area, indent + 1, None if depth is None else depth - 1,
                            archived, marked)
 
 
@@ -1461,50 +1500,50 @@ def cmd_tree(args):
     store = Store(args)
     loc = store.locate(args.id) if args.id else None
     if args.json:
-        print_json(loc.item if loc else store.projects)
+        print_json(loc.item if loc else store.areas)
         return
     if loc:
         print(item_line(loc.item))
-        lines = outline(loc.item, loc.project, 1, args.depth, args.archived)
+        lines = outline(loc.item, loc.area, 1, args.depth, args.archived)
     else:
         lines = []
-        for project in store.projects:
-            lines.append(project_line(project))
-            lines.extend(outline(project, project, 1, args.depth, args.archived))
+        for area in store.areas:
+            lines.append(area_line(area))
+            lines.extend(outline(area, area, 1, args.depth, args.archived))
     for line in lines:
         print(line)
 
 
-def project_line(project):
-    return "%s  %s" % (project["id"], project["name"])
+def area_line(area):
+    return "%s  %s" % (area["id"], area["name"])
 
 
-def print_project(args, project):
+def print_area(args, area):
     if args.json:
-        print_json(project)
+        print_json(area)
     else:
-        print(project_line(project))
+        print(area_line(area))
 
 
-def cmd_project_add(args):
+def cmd_area_add(args):
     store = Store(args)
     if not SLUG_PATTERN.match(args.slug):
-        raise ToolError("invalid project slug '%s'" % args.slug,
+        raise ToolError("invalid area slug '%s'" % args.slug,
                         "use lowercase letters and digits joined by single hyphens, like home-reno")
-    if any(p["id"] == args.slug for p in store.projects):
-        raise ToolError("project '%s' already exists" % args.slug, "pick another slug")
-    project = {"id": args.slug, "name": clean_title(args.name), "items": [], "archived": []}
-    store.projects.append(project)
-    save(store.path, store.data)
-    print_project(args, project)
+    if any(area["id"] == args.slug for area in store.areas):
+        raise ToolError("area '%s' already exists" % args.slug, "pick another slug")
+    area = {"id": args.slug, "name": clean_title(args.name), "items": [], "archived": []}
+    store.areas.append(area)
+    store.save()
+    print_area(args, area)
 
 
-def cmd_project_rename(args):
+def cmd_area_rename(args):
     store = Store(args)
-    project = store.project(args.slug)
-    project["name"] = clean_title(args.name)
-    save(store.path, store.data)
-    print_project(args, project)
+    area = store.area(args.slug)
+    area["name"] = clean_title(args.name)
+    store.save()
+    print_area(args, area)
 
 
 def cmd_init(args):
@@ -1515,7 +1554,7 @@ def cmd_init(args):
     notes = notes_dir(args, path)
     data = {
         "version": VERSION,
-        "projects": [{"id": "inbox", "name": "Inbox", "items": [], "archived": []}],
+        "areas": [{"id": "inbox", "name": "Inbox", "items": [], "archived": []}],
     }
     os.makedirs(os.path.dirname(path), exist_ok=True)
     save(path, data)
@@ -1560,7 +1599,7 @@ def build_parser():
     p.add_argument("title")
     place = p.add_mutually_exclusive_group()
     place.add_argument("--under", metavar="ID", help="add as the last child of this Item")
-    place.add_argument("--project", metavar="SLUG", help="add at the top level of this Project")
+    place.add_argument("--area", metavar="SLUG", help="add at the top level of this Area")
     p.add_argument("--tag", action="append", help="a tag; repeat for more")
     p.add_argument("--priority", help=", ".join(PRIORITIES))
     p.add_argument("--content", metavar="MD", help="the Task's inline Markdown details")
@@ -1581,7 +1620,7 @@ def build_parser():
     p.add_argument("id")
     target = p.add_mutually_exclusive_group(required=True)
     target.add_argument("--under", metavar="ID", help="move under this Item")
-    target.add_argument("--project", metavar="SLUG", help="move to the top level of this Project")
+    target.add_argument("--area", metavar="SLUG", help="move to the top level of this Area")
     p.add_argument("--position", type=non_negative_int, help="0-based place among the new siblings")
     p.set_defaults(func=cmd_move)
 
@@ -1690,17 +1729,17 @@ def build_parser():
     p = rec_sub.add_parser("clear", parents=[common], help="make the Task one-off, keeping due")
     p.set_defaults(func=cmd_recurrence_clear)
 
-    p = sub.add_parser("project", help="add or rename a Project")
-    project_sub = p.add_subparsers(dest="subcommand", metavar="<subcommand>")
-    project_sub.required = True
-    p = project_sub.add_parser("add", parents=[common], help="add a Project")
+    p = sub.add_parser("area", help="add or rename an Area")
+    area_sub = p.add_subparsers(dest="subcommand", metavar="<subcommand>")
+    area_sub.required = True
+    p = area_sub.add_parser("add", parents=[common], help="add an Area")
     p.add_argument("slug")
     p.add_argument("name")
-    p.set_defaults(func=cmd_project_add)
-    p = project_sub.add_parser("rename", parents=[common], help="rename a Project; its slug stays")
+    p.set_defaults(func=cmd_area_add)
+    p = area_sub.add_parser("rename", parents=[common], help="rename an Area; its slug stays")
     p.add_argument("slug")
     p.add_argument("name")
-    p.set_defaults(func=cmd_project_rename)
+    p.set_defaults(func=cmd_area_rename)
     return parser
 
 
@@ -1711,6 +1750,8 @@ def main(argv=None):
     except ToolError as e:
         print(str(e), file=sys.stderr)
         return 1
+    for notice in NOTICES:
+        print(notice, file=sys.stderr if args.json else sys.stdout)
     return 0
 
 

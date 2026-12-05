@@ -8,41 +8,22 @@ Clone the repo and link the skills you want into `~/.claude/skills`:
 
 ## Working with pathfinder
 
-`/pathfinder` is the way in when a problem is too big or too vague to start on. It doesn't solve the problem. Instead it grows a **design tree** of the smaller questions between you and a finished result, and you answer them one per session.
+`/pathfinder` is the way in when a problem is too big or too vague to start on. It grows a **design tree** of the smaller questions between you and the finished result, and you answer one per session.
 
-1. **Plant the tree.** Run `/pathfinder` with the problem as you'd describe it: "I want to build X." It asks what reaching the end looks like (a spec, a decision, a working prototype, a shipped change), then sketches branches of open questions. Questions that are already sharp become tasks, and fuzzy ones are kept as seeds. It writes `DESIGN-TREE.md` and `GLOSSARY.md`, then stops.
-2. **Grow it, one task per session.** Run `/pathfinder` again. It picks the next open task (or the one you name) and hands it to the skill that fits:
-   - `/research` for facts from docs, APIs or the codebase
-   - `/ideation` for user-facing design questions where taste decides
-   - `/prototype` for questions you answer by trying something cheap
-   - `/critique` for decisions that need pressure-testing
-   - Manual tasks get a checklist instead.
-
-   Decisions go into `DECISIONS.md`, along with what each one rests on. Smaller answers stay as one line in the tree. When a later answer breaks something a decision rested on, pathfinder adds a task to revisit it rather than editing history.
-3. **Prune when it gets heavy.** Every session loads the tree and decisions in full. Once they pass about 600 lines, run `/pruning`. It archives superseded decisions, cuts dead branches and merges duplicates, and asks before each cut that needs judgement.
-4. **Build.** Once the tree reaches its destination, `/define` turns the settled design into a spec and tickets, and `/implement` builds them test-first, one commit per ticket.
+1. **Plant.** Run `/pathfinder` with the problem. It writes `DESIGN-TREE.md` and `GLOSSARY.md`, then stops.
+2. **Grow.** Run it again each session. It picks the next task and hands it to `/research`, `/ideation`, `/prototype` or `/critique`. Decisions go into `DECISIONS.md`.
+3. **Prune.** Once the files pass about 600 lines, run `/pruning`.
+4. **Build.** `/define` turns the settled design into a spec and tickets, and `/implement` builds them.
 
 ## Working with tasks and notes
 
-`tasks-and-notes` is a task manager for the things *you* need to do: errands, bills, routines, plans, and the notes that go with them. It isn't a queue of work for the agent, though the agent can work from it too. You do the talking, the agent keeps the list, and everything it shows you is meant to be read at a glance.
+`tasks-and-notes` is a task manager for the things *you* need to do, not a queue of work for the agent. The store is a `tasks.json` and a `notes/` folder of Markdown files you can edit yourself. Areas (Home, Work) hold Tasks, Notes and Sections, and the Inbox catches everything else. Items are always shown as aligned lines you can read at a glance.
 
-Each project gets one store: a `tasks.json` and a `notes/` folder of Markdown files you can open and edit yourself. Projects hold Tasks (with due dates and repeating routines), Notes and Sections. The Inbox catches anything that has no home yet.
+- **Just ask:** "remind me to buy milk tomorrow", "water the plants every 3 days", "what's on today?".
+- **`/log`** makes changes in one line: `/log paid the rent, and add call the bank`.
+- **`/ritual`** runs a guided routine. `today`, `review day` and `review week` form a daily and weekly rhythm. They're built from smaller Rituals you can also run alone: `sort`, `look back`, `check`, `look ahead`, `focus`, `plan <goal>` and `tidy`. Any of them can be limited to an Area or a subtree (`/ritual sort Home`).
 
-1. **Set it up.** Ask about your tasks in a project with no store, and the skill offers to create one. It also offers to add a line to `AGENTS.md`, so each session opens with today's agenda.
-2. **Just ask.** Plain requests work on their own: "remind me to buy milk tomorrow", "water the plants every 3 days", "what's on today?", "did I finish the insurance renewal?".
-3. **`/log` for quick changes.** Capture, complete, skip, postpone, move, edit or break down Tasks in one line: `/log paid the rent, and add call the bank`.
-4. **`/ritual` for guided routines.**
-   - `today` to start the day, and `review day` or `review week` to look back and roll missed Tasks forward
-   - `week` to spread the load over the coming 7 days
-   - `inbox` to sort the Inbox one Item at a time
-   - `focus` to work through one Task at a time
-   - `sweep` to empty your head, by interview
-   - `tidy` to archive what's done, merge duplicates and flag stale Tasks
-   - `plan <goal>` to plan a goal by interview, with dates
-
-   The daily and weekly Rituals each end by naming the next one, so they chain into a rhythm. A project can add its own Rituals, or replace the bundled ones, with `## Ritual: <name>` sections in its `AGENTS.md`.
-
-Tasks and notes are always shown as aligned lines (checkbox, title, date, status) and referred to by title, never by id. `/log` and `/ritual` only run when you type them. The `tasks-and-notes` skill needs Python 3.
+You can add or replace Rituals with `## Ritual: <name>` sections in a project's `AGENTS.md`. `/ritual set me up for GTD` (or Building a Second Brain) copies a ready-made set of Rituals there. `/log` and `/ritual` only run when you type them, and the skill needs Python 3.
 
 ## Skills
 
@@ -59,7 +40,7 @@ Tasks and notes are always shown as aligned lines (checkbox, title, date, status
 | [idea-to-design-tree](idea-to-design-tree/) | One-off migration from pathfinder's older `IDEA-TREE.md` format | Original |
 | [tasks-and-notes](tasks-and-notes/) | Keep your own tasks, routines and notes in a store you can read and edit | Original |
 | [log](log/) | `/log`: capture and change tasks and notes in one line | Original |
-| [ritual](ritual/) | `/ritual`: guided daily, weekly and planning routines over your tasks | Original |
+| [ritual](ritual/) | `/ritual`: guided daily and weekly routines over your tasks, with GTD and BASB adaptations | Original |
 | [improve-codebase-architecture](improve-codebase-architecture/) | Find opportunities to deepen a codebase's architecture and critique the one you pick | From [mattpocock/skills](https://github.com/mattpocock/skills) |
 | [teach](teach/) | Teach a topic over several sessions as interactive HTML lessons | From [mattpocock/skills](https://github.com/mattpocock/skills) |
 | [teach-md](teach-md/) | Teach a topic from a prewritten Markdown-only curriculum | Markdown variant of teach |
@@ -72,6 +53,7 @@ Tasks and notes are always shown as aligned lines (checkbox, title, date, status
 - [Antoine van der Lee's SwiftUI Agent Skill](https://github.com/AvdLee/SwiftUI-Agent-Skill): `swiftui-expert-skill` is vendored from there.
 - [Lauren Tan's (poteto) pstack](https://github.com/cursor/plugins/tree/main/pstack): `unslop` comes from there, with small modifications.
 - Pathfinder's design tree takes its name and idea from Frederick P. Brooks's *The Design of Design*.
+- `/ritual`'s method adaptations follow David Allen's *Getting Things Done* and Tiago Forte's *Building a Second Brain*.
 
 ## License
 
